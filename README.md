@@ -3,12 +3,12 @@
 資料夾內容：
 - index.html：網站本體（原本的畫面與功能完全保留，只改了帳號與儲存的程式）
 - config.js：你要填的雲端設定（只有兩行）
-- supabase/schema.sql：資料庫與安全規則（RLS）
+- schema.sql：資料庫與安全規則（RLS）
 - netlify.toml：Netlify 設定（可忽略）
 
 ## 步驟 1：建立 Supabase 專案（約 5 分鐘）
 1. 到 https://supabase.com 用 Google 或 Email 註冊，按 New project（名稱隨意，Region 選 Northeast Asia (Tokyo) 或 Singapore，設一組資料庫密碼並保存）。
-2. 專案建好後，左邊 SQL Editor → New query → 把 supabase/schema.sql 全部貼上 → Run。看到 Success 即可。
+2. 專案建好後，左邊 SQL Editor → New query → 把 schema.sql 全部貼上 → Run。看到 Success 即可。
 3. 左邊 Authentication → Sign In / Providers → Email：
    - 確認 Email 已啟用
    - **關閉「Confirm email」**（很重要，否則老師無法註冊）

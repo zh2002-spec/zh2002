@@ -2083,7 +2083,7 @@
       if (_sb) return _sb;
       if (!_cfgOk) return null;
       if (!_sbLoading) {
-        _sbLoading = import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm').then((m) => {
+        _sbLoading = import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm').then((m) => {
           _sb = m.createClient(_CFG.supabaseUrl, _CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
           return _sb;
         }).catch((e) => { console.warn('載入 Supabase 失敗:', e); _sbLoading = null; return null; });
