@@ -2086,13 +2086,19 @@
         _sbLoading = import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm').then((m) => {
           _sb = m.createClient(_CFG.supabaseUrl, _CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
           return _sb;
-        }).catch((e) => { console.warn('載入 Supabase 失敗:', e); _sbLoading = null; return null; });
+        }).catch((e) => { console.warn('載入 Supabase 失敗:', e); _lastErrMsg = 'SDK 載入失敗：' + String((e && e.message) || e); _sbLoading = null; return null; });
       }
       return _sbLoading;
     }
+    let _lastErrMsg = '';
     function _err(e) {
       const msg = String((e && e.message) || e || '');
       const st = e && e.status;
+      _lastErrMsg = msg;
+      try { console.warn('[雲端] 錯誤:', msg, e); } catch (_) {}
+      if (/not confirmed/i.test(msg)) return 'confirm';
+      if (/signups? (not allowed|(is |are )?disabled)|signup.*disabled/i.test(msg)) return 'signup_disabled';
+      if (/invalid.*email|email.*invalid|email address.*not valid/i.test(msg)) return 'bademail';
       if (st === 429 || /rate limit|too many/i.test(msg)) return 'toomany';
       if (/invalid login|invalid credentials/i.test(msg)) return 'bad';
       if (/already registered|already been registered/i.test(msg)) return 'exists';
@@ -2141,6 +2147,7 @@
 
     const CloudAccountApi = {
       configured: _cfgOk,
+      lastError() { return _lastErrMsg; },
       mergeFolders: _mergeFolders,
       sessionFor(name) { return !!(_uid && _sessionAcct && _sessionAcct === _norm(name)); },
       async login(name, pin) {
@@ -4320,6 +4327,28 @@
     window.addEventListener('online', () => { if (currentAccountName && cloudOn()) { if (getPending(currentAccountName)) syncNow(); else startCloudSync(currentAccountName); } });
     loadTombsForCurrentAccount();
 
+    /* 啟動檢查：讓「有沒有真的連上雲端」一目了然；本機舊帳號尚未登入雲端時，主動請使用者登入以搬移資料 */
+    (function cloudStartupCheck() {
+      if (!cloudOn()) {
+        console.warn('[雲端] 未啟用：config.js 沒有載入或仍是範例文字。目前資料只存在本機。');
+        setSyncStatus('⚠️ 尚未連接雲端（config.js 未載入或未設定），資料只存在本機', 'var(--red-d)');
+        return;
+      }
+      let prompted = false;
+      window.addEventListener('acctcloud-state', () => {
+        if (prompted) return;
+        prompted = true;
+        if (!currentAccountName) return;
+        if (window.AccountCloud.sessionFor(currentAccountName)) return;
+        setTimeout(() => {
+          openAccountModal();
+          $('acctUsernameInput').value = currentAccountName;
+          showAcctMsg(`☁️ 「${currentAccountName}」目前只存在這個瀏覽器，尚未上傳到雲端。請輸入 4 位數密碼按「登入 / 建立」，就會把資料搬到雲端（會先自動備份本機資料）。`, true);
+          $('acctPinInput').focus();
+        }, 400);
+      });
+    })();
+
     /* 把雲端資料寫回本機（登入時）；本機尚未同步的修改會保留並合併，不會被雲端蓋掉 */
     async function cloudHydrate(name) {
       const AC = window.AccountCloud;
@@ -4413,9 +4442,14 @@
         let isNew = false, migrated = false, shouldCopy = false;
         const legacyPin = accountPins[nameVal] || '';
         const res = await AC.login(nameVal, pinVal);
-        if (!res.ok && res.reason === 'network') { fail(NET_MSG + '（尚未登入）'); return; }
+        const why = () => AC.lastError ? AC.lastError() : '';
+        const cfgHint = (r) => r === 'confirm' ? '【設定問題】Supabase 的 Authentication → Providers → Email 尚未關閉「Confirm email」。'
+          : r === 'signup_disabled' ? '【設定問題】Supabase 的 Authentication 目前關閉了新用戶註冊（Allow new users to sign up）。'
+          : r === 'bademail' ? '【設定問題】Supabase 拒絕了系統使用的帳號格式，請把錯誤訊息回報給開發者。'
+          : '';
+        if (!res.ok && res.reason === 'network') { fail(NET_MSG + '（尚未登入）' + (why() ? ' 詳細：' + why() : '')); return; }
         if (!res.ok && res.reason === 'toomany') { fail('⚠️ 密碼嘗試次數過多，請稍後再試！'); return; }
-        if (!res.ok && res.reason !== 'bad') { fail('⚠️ 登入失敗，請稍後再試一次！'); return; }
+        if (!res.ok && res.reason !== 'bad') { fail('⚠️ 登入失敗。' + (cfgHint(res.reason) || '') + (why() ? ' 詳細：' + why() : '')); return; }
 
         if (!res.ok) {
           const exists = await AC.accountExists(nameVal);
@@ -4443,9 +4477,10 @@
           }
           const reg = await AC.register(nameVal, pinVal, sec.q, sec.a, payload);
           if (!reg.ok) {
-            if (reg.reason === 'network') fail(NET_MSG + '（帳號尚未建立）');
+            if (reg.reason === 'network') fail(NET_MSG + '（帳號尚未建立）' + (why() ? ' 詳細：' + why() : ''));
             else if (reg.reason === 'exists') wrongPin();
-            else fail('⚠️ 雲端建立帳號失敗，請稍後再試一次！（尚未建立）');
+            else if (reg.reason === 'confirm') fail('⚠️ 雲端建立帳號失敗（尚未建立）。' + cfgHint('confirm'));
+            else fail('⚠️ 雲端建立帳號失敗（尚未建立）。' + (cfgHint(reg.reason) || (reg.reason === 'save' ? '帳號已建立但資料表寫入失敗，請確認 schema.sql 已完整執行（RLS 與資料表）。' : '')) + (why() ? ' 詳細：' + why() : ''));
             return;
           }
         } else {
