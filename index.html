@@ -1685,6 +1685,11 @@
         <div class="acct-saved-list" id="savedAcctsList"></div>
       </div>
 
+      <div style="text-align:left; margin-bottom:12px;">
+        <button type="button" id="cloudDiagBtn" class="btn-sec" style="padding:5px 12px; font-size:12.5px;">🔍 檢查雲端連線與寫入</button>
+        <pre id="cloudDiagOut" style="display:none; white-space:pre-wrap; word-break:break-all; margin:8px 0 0; padding:8px 10px; background:#f4f8ff; border:1.5px solid #8eb8e5; border-radius:10px; font-size:12.5px; font-weight:700; line-height:1.6; font-family:inherit;"></pre>
+      </div>
+
       <button type="button" id="closeAccountBtn" class="btn-sec" style="width:100%;">完成並關閉</button>
     </div>
   </div>
@@ -2148,6 +2153,35 @@
     const CloudAccountApi = {
       configured: _cfgOk,
       lastError() { return _lastErrMsg; },
+      async diag(name) {
+        const out = [];
+        const add = (ok, t) => out.push((ok ? '✅ ' : '❌ ') + t);
+        add(_cfgOk, _cfgOk ? '設定檔已讀取，連線的 Supabase 專案：' + _CFG.supabaseUrl : '設定檔 config.js 未載入或仍是範例文字（資料只會存在本機）');
+        if (!_cfgOk) return out.join('\n');
+        const sb = await _client();
+        add(!!sb, sb ? 'Supabase 套件載入並建立連線成功' : 'Supabase 套件載入失敗：' + _lastErrMsg);
+        if (!sb) return out.join('\n');
+        try {
+          const r = await _withTimeout(fetch(_CFG.supabaseUrl.replace(/\/+$/, '') + '/auth/v1/settings', { headers: { apikey: _CFG.supabaseAnonKey } }), 12000);
+          const j = await r.json();
+          add(r.ok, r.ok ? 'Auth 服務可連線（金鑰有效）' : 'Auth 服務回應錯誤 ' + r.status + '：' + JSON.stringify(j).slice(0, 120));
+          if (r.ok) {
+            add(!j.disable_signup, j.disable_signup ? '註冊功能被關閉（請開啟 Allow new users to sign up）' : '允許新用戶註冊');
+            add(!!j.mailer_autoconfirm, j.mailer_autoconfirm ? 'Confirm email 已關閉' : 'Confirm email 尚未關閉 → 註冊會失敗，請到 Authentication → Providers → Email 關閉');
+          }
+        } catch (e) { add(false, '無法連到 Supabase：' + String((e && e.message) || e)); return out.join('\n'); }
+        if (!name) { add(false, '目前在「預設共用庫」，不會上傳雲端，請先登入或建立專屬帳號'); return out.join('\n'); }
+        if (!this.sessionFor(name)) { add(false, '帳號「' + name + '」尚未登入雲端（目前只存在本機）→ 請輸入密碼按「登入 / 建立」'); return out.join('\n'); }
+        add(true, '已用 Supabase Auth 登入，使用者 ID：' + _uid.slice(0, 8) + '…');
+        try {
+          const u = _ok(await _withTimeout(sb.from('workspaces').update({ updated_at: new Date().toISOString() }).eq('user_id', _uid).select('user_id,account_name,bank_text'), 15000));
+          const n = (u.data || []).length;
+          add(n === 1, n === 1 ? 'workspaces 寫入測試成功（帳號「' + u.data[0].account_name + '」，題庫文字 ' + (u.data[0].bank_text || '').length + ' 字）' : 'workspaces 沒有你的資料列（請按一次「登入 / 建立」或修改生字觸發同步）');
+          const c = _ok(await _withTimeout(sb.from('lesson_folders').select('id', { count: 'exact', head: true }).eq('user_id', _uid).is('deleted_ms', null), 15000));
+          add(true, 'lesson_folders 你的資料夾筆數：' + (c.count == null ? '?' : c.count));
+        } catch (e) { add(false, '資料表讀寫失敗（RLS 或欄位問題）：' + String((e && e.message) || e)); }
+        return out.join('\n');
+      },
       mergeFolders: _mergeFolders,
       sessionFor(name) { return !!(_uid && _sessionAcct && _sessionAcct === _norm(name)); },
       async login(name, pin) {
@@ -4334,6 +4368,7 @@
         setSyncStatus('⚠️ 尚未連接雲端（config.js 未載入或未設定），資料只存在本機', 'var(--red-d)');
         return;
       }
+      try { const el = $('cloudStatus'); if (el) el.title = '雲端專案：' + window.HANZI_CONFIG.supabaseUrl; } catch (e) {}
       let prompted = false;
       window.addEventListener('acctcloud-state', () => {
         if (prompted) return;
@@ -7766,6 +7801,15 @@
       K.sfx('ok');
     };
 
+    $('cloudDiagBtn').onclick = async () => {
+      const box = $('cloudDiagOut');
+      box.style.display = 'block';
+      box.textContent = '⏳ 檢查中…';
+      try { box.textContent = await window.AccountCloud.diag(currentAccountName); }
+      catch (e) { box.textContent = '❌ 檢查失敗：' + String((e && e.message) || e); }
+      K.sfx('tap');
+    };
+    window.cloudDiag = () => window.AccountCloud.diag(currentAccountName).then(t => { console.log(t); return t; });
     $('openAccountBtn').onclick = openAccountModal;
     $('introAcctBtn').onclick = openAccountModal;
     $('setSwitchAcctBtn').onclick = openAccountModal;
